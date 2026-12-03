@@ -11,6 +11,7 @@ import { postLikeRoutes } from "../../modules/post-like";
 import { translationRoutes } from "../../modules/translations";
 import { marketRoutes } from "../../modules/market";
 import { voiceRoutes } from "../../modules/voice";
+import { conversationRoutes } from "../../modules/conversations";
 
 const router = express.Router();
 
@@ -28,5 +29,6 @@ router.use("/translations", translationRoutes);
 router.use("/market", marketRoutes);
 
 router.use("/voice", voiceRoutes);
+router.use("/conversations", conversationRoutes);
 
 export default router;

@@ -1,11 +1,73 @@
 import { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { StatusCodes } from "http-status-codes";
+import mongoose from "mongoose";
 import { ApiError } from "../utils";
 import { envConfig, logger } from "../config";
-import type { TJwtPayloadToken } from "../modules/user/user.types";
+import { USER_STATUS, type TJwtPayloadToken } from "../modules/user/user.types";
 import { UserModel } from "../modules/user/user.model";
-import mongoose from "mongoose";
+
+export interface AuthenticatedUser {
+    id: string;
+    phone: string;
+    role: string;
+}
+
+/**
+ * Verifies an access JWT and ensures the user exists and is active.
+ * Shared across HTTP authentication and Socket.IO handshake auth.
+ */
+export async function verifyAccessToken(token: string): Promise<AuthenticatedUser> {
+    if (!token.trim()) {
+        throw new ApiError(StatusCodes.UNAUTHORIZED, "Authorization token is required");
+    }
+
+    try {
+        const decoded = jwt.verify(token, envConfig.jwtAccessTokenSecret) as TJwtPayloadToken;
+
+        if (!decoded?.phone || !decoded?.role) {
+            throw new ApiError(StatusCodes.UNAUTHORIZED, "Invalid access token");
+        }
+
+        const userId = decoded.id;
+        if (!userId) {
+            throw new ApiError(StatusCodes.UNAUTHORIZED, "User ID is missing in the token");
+        }
+        if (!mongoose.Types.ObjectId.isValid(userId)) {
+            throw new ApiError(StatusCodes.UNAUTHORIZED, "Invalid user ID in the token");
+        }
+
+        const user = await UserModel.findById(userId, { _id: 1, phone: 1, role: 1, status: 1 }).lean();
+        if (!user) {
+            throw new ApiError(StatusCodes.UNAUTHORIZED, "User or password incorrect.");
+        }
+
+        if (user.status !== USER_STATUS.ACTIVE) {
+            throw new ApiError(StatusCodes.FORBIDDEN, "User account is not active.");
+        }
+
+        return {
+            id: user._id.toString(),
+            phone: user.phone,
+            role: user.role,
+        };
+    } catch (error: unknown) {
+        if (error instanceof jwt.TokenExpiredError) {
+            throw new ApiError(StatusCodes.UNAUTHORIZED, "Access token has expired");
+        }
+
+        if (error instanceof jwt.JsonWebTokenError) {
+            throw new ApiError(StatusCodes.UNAUTHORIZED, "Invalid access token");
+        }
+
+        if (error instanceof ApiError) {
+            throw error;
+        }
+
+        const message = error instanceof Error ? error.message : "Unauthorized";
+        throw new ApiError(StatusCodes.UNAUTHORIZED, message);
+    }
+}
 
 const authenticate = async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -22,48 +84,17 @@ const authenticate = async (req: Request, res: Response, next: NextFunction) => 
             throw new ApiError(StatusCodes.UNAUTHORIZED, "Invalid authorization header format");
         }
 
-        const decoded = jwt.verify(token, envConfig.jwtAccessTokenSecret) as TJwtPayloadToken;
-        console.log("Decoded JWT payload:", decoded); // Log the decoded payload for debugging
-
-        if (!decoded?.phone || !decoded?.role) {
-            throw new ApiError(StatusCodes.UNAUTHORIZED, "Invalid access token");
-        }
-
-        const userId = decoded.id;
-        if (!userId) {
-            throw new ApiError(StatusCodes.UNAUTHORIZED, "User ID is missing in the token");
-        }
-        if(mongoose.Types.ObjectId.isValid(userId) === false) {
-            throw new ApiError(StatusCodes.UNAUTHORIZED, "Invalid user ID in the token");
-        }
-
-        const isUserValid = await UserModel.findById(userId, { _id: 1, fullName: 1 }).lean();
-        if (!isUserValid) {
-            throw new ApiError(StatusCodes.UNAUTHORIZED, "User or password incorrect.");
-        }
-
-        req.user = {
-            id: decoded.id,
-            phone: decoded.phone,
-            role: decoded.role,
-        };
+        req.user = await verifyAccessToken(token);
         logger.info("User authenticated successfully");
         next();
-    } catch (error: any) {
-        if (error instanceof jwt.TokenExpiredError) {
-            return next(new ApiError(StatusCodes.UNAUTHORIZED, "Access token has expired"));
-        }
-
-        if (error instanceof jwt.JsonWebTokenError) {
-            return next(new ApiError(StatusCodes.UNAUTHORIZED, "Invalid access token"));
-        }
-
+    } catch (error: unknown) {
         if (error instanceof ApiError) {
             return next(error);
         }
 
-        logger.error("Error occurred while authenticating user:", error);
-        return next(new ApiError(StatusCodes.UNAUTHORIZED, error?.message || "Unauthorized"));
+        const message = error instanceof Error ? error.message : "Unauthorized";
+        logger.error(`Error occurred while authenticating user: ${message}`);
+        return next(new ApiError(StatusCodes.UNAUTHORIZED, message));
     }
 };
 

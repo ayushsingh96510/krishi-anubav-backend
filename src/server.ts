@@ -1,3 +1,4 @@
+import http from "http";
 import express from "express";
 import { envConfig, logger } from "./config/index";
 import apiRoutes from "./routes/index";
@@ -5,6 +6,7 @@ import { globalErrorHandler, routeNotExistsHandler } from "./utils";
 import { connectMongoDB } from "./db";
 import compression from "compression";
 import PinoHttp from "pino-http";
+import { initSocketServer } from "./shared/socket";
 import "./modules/market/market.module";
 
 connectMongoDB();
@@ -28,6 +30,9 @@ app.use(routeNotExistsHandler);
 app.use(globalErrorHandler);
 
 const PORT = envConfig.port;
-app.listen(PORT, () => {
+const httpServer = http.createServer(app);
+initSocketServer(httpServer);
+
+httpServer.listen(PORT, () => {
   logger.info(`Server is running on port ${PORT}`);
 });

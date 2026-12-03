@@ -5,7 +5,7 @@ import { envConfig, logger, otpApi } from "../../config";
 import apiEndPoints from "../../config/apiEndPoints";
 import jwt from "jsonwebtoken";
 import { MeResponse, TVerifyOTP, TVerifyOTPResponse } from "./auth.types";
-import { TJwtPayloadToken } from "../user/user.types";
+import { TJwtPayloadToken, USER_STATUS } from "../user/user.types";
 
 
 
@@ -45,6 +45,10 @@ class AuthService {
                 throw new ApiError(StatusCodes.NOT_FOUND, "User not found");
             }
 
+            if (user.status !== USER_STATUS.ACTIVE) {
+                throw new ApiError(StatusCodes.FORBIDDEN, "User account is not active.");
+            }
+
             const tokens = user.generateJWTToken();
 
             return {
@@ -74,6 +78,10 @@ class AuthService {
 
             if (!user?._id) {
                 throw new ApiError(StatusCodes.NOT_FOUND, "User not found");
+            }
+
+            if (user.status !== USER_STATUS.ACTIVE) {
+                throw new ApiError(StatusCodes.FORBIDDEN, "User account is not active.");
             }
 
             const Retureduser =  {
